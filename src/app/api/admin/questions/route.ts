@@ -136,80 +136,82 @@ export async function DELETE(request: Request) {
       return NextResponse.json({ error: 'Question ID is required' }, { status: 400 });
     }
 
-    const result = await prisma.$transaction(async (tx) => {
-      const question = await tx.question.findUnique({
-        where: { id },
-        include: {
-          _count: {
-            select: {
-              assessments: true,
-              responses: true,
+    const result = await prisma.$transaction(
+      async (tx) => {
+        const question = await tx.question.findUnique({
+          where: { id },
+          include: {
+            _count: {
+              select: {
+                assessments: true,
+                responses: true,
+              },
             },
           },
-        },
-      });
-
-      if (!question || !question.isActive) {
-        return { notFound: true as const };
-      }
-
-      const { questionSetId, questionNumber: deletedNumber } = question;
-      const isReferenced = question._count.assessments > 0 || question._count.responses > 0;
-
-      if (isReferenced) {
-        // Archive instead of hard-deleting to preserve existing assessment snapshots & responses
-        const minQuestion = await tx.question.findFirst({
-          where: { questionSetId },
-          orderBy: { questionNumber: 'asc' },
-          select: { questionNumber: true },
-        });
-        const archivedNumber =
-          minQuestion && minQuestion.questionNumber < 0
-            ? minQuestion.questionNumber - 1
-            : -1;
-
-        await tx.question.update({
-          where: { id },
-          data: {
-            isActive: false,
-            questionNumber: archivedNumber,
-          },
-        });
-      } else {
-        await tx.question.delete({
-          where: { id },
-        });
-      }
-
-      // Collision-safe renumbering for remaining active questions in the same set
-      if (questionSetId) {
-        const toRenumber = await tx.question.findMany({
-          where: {
-            questionSetId,
-            isActive: true,
-            questionNumber: { gt: deletedNumber },
-          },
-          select: { id: true, questionNumber: true },
-          orderBy: { questionNumber: 'asc' },
         });
 
-        for (const q of toRenumber) {
+        if (!question || !question.isActive) {
+          return { notFound: true as const };
+        }
+
+        const { questionSetId, questionNumber: deletedNumber } = question;
+        const isReferenced = question._count.assessments > 0 || question._count.responses > 0;
+
+        if (isReferenced) {
+          // Archive instead of hard-deleting to preserve existing assessment snapshots & responses
+          const minQuestion = await tx.question.findFirst({
+            where: { questionSetId },
+            orderBy: { questionNumber: 'asc' },
+            select: { questionNumber: true },
+          });
+          const archivedNumber =
+            minQuestion && minQuestion.questionNumber < 0
+              ? minQuestion.questionNumber - 1
+              : -1;
+
           await tx.question.update({
-            where: { id: q.id },
-            data: { questionNumber: q.questionNumber + 1000000 },
+            where: { id },
+            data: {
+              isActive: false,
+              questionNumber: archivedNumber,
+            },
+          });
+        } else {
+          await tx.question.delete({
+            where: { id },
           });
         }
 
-        for (const q of toRenumber) {
-          await tx.question.update({
-            where: { id: q.id },
-            data: { questionNumber: q.questionNumber - 1 },
+        // Collision-safe bulk renumbering for remaining active questions in the same set
+        if (questionSetId) {
+          const OFFSET = 1000000;
+          await tx.question.updateMany({
+            where: {
+              questionSetId,
+              isActive: true,
+              questionNumber: { gt: deletedNumber },
+            },
+            data: {
+              questionNumber: { increment: OFFSET },
+            },
+          });
+
+          await tx.question.updateMany({
+            where: {
+              questionSetId,
+              isActive: true,
+              questionNumber: { gt: deletedNumber + OFFSET },
+            },
+            data: {
+              questionNumber: { decrement: OFFSET + 1 },
+            },
           });
         }
-      }
 
-      return { notFound: false as const, archived: isReferenced };
-    });
+        return { notFound: false as const, archived: isReferenced };
+      },
+      { maxWait: 5000, timeout: 15000 }
+    );
 
     if (result.notFound) {
       return NextResponse.json({ error: 'Question not found' }, { status: 404 });
