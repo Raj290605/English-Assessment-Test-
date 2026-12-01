@@ -17,7 +17,7 @@ export async function GET(request: Request) {
     }
 
     const questions = await prisma.question.findMany({
-      where: { questionSetId: setId },
+      where: { questionSetId: setId, isActive: true },
       orderBy: { questionNumber: 'asc' },
     });
     return NextResponse.json(questions);
@@ -89,7 +89,7 @@ export async function POST(request: Request) {
     // Get next question number atomically
     const newQuestion = await prisma.$transaction(async (tx) => {
       const maxQuestion = await tx.question.findFirst({
-        where: { questionSetId },
+        where: { questionSetId, isActive: true },
         orderBy: { questionNumber: 'desc' },
       });
 
@@ -110,5 +110,118 @@ export async function POST(request: Request) {
   } catch (error) {
     console.error('Error creating question:', error);
     return NextResponse.json({ error: 'Failed to create question' }, { status: 500 });
+  }
+}
+
+export async function DELETE(request: Request) {
+  try {
+    const session = await getSession();
+    if (!session || session.role !== 'ADMIN') {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    const { searchParams } = new URL(request.url);
+    let id = searchParams.get('id');
+
+    if (!id) {
+      try {
+        const body = await request.json();
+        id = body?.id;
+      } catch {
+        // Ignore empty or non-JSON body when checking for id
+      }
+    }
+
+    if (!id) {
+      return NextResponse.json({ error: 'Question ID is required' }, { status: 400 });
+    }
+
+    const result = await prisma.$transaction(async (tx) => {
+      const question = await tx.question.findUnique({
+        where: { id },
+        include: {
+          _count: {
+            select: {
+              assessments: true,
+              responses: true,
+            },
+          },
+        },
+      });
+
+      if (!question || !question.isActive) {
+        return { notFound: true as const };
+      }
+
+      const { questionSetId, questionNumber: deletedNumber } = question;
+      const isReferenced = question._count.assessments > 0 || question._count.responses > 0;
+
+      if (isReferenced) {
+        // Archive instead of hard-deleting to preserve existing assessment snapshots & responses
+        const minQuestion = await tx.question.findFirst({
+          where: { questionSetId },
+          orderBy: { questionNumber: 'asc' },
+          select: { questionNumber: true },
+        });
+        const archivedNumber =
+          minQuestion && minQuestion.questionNumber < 0
+            ? minQuestion.questionNumber - 1
+            : -1;
+
+        await tx.question.update({
+          where: { id },
+          data: {
+            isActive: false,
+            questionNumber: archivedNumber,
+          },
+        });
+      } else {
+        await tx.question.delete({
+          where: { id },
+        });
+      }
+
+      // Collision-safe renumbering for remaining active questions in the same set
+      if (questionSetId) {
+        const toRenumber = await tx.question.findMany({
+          where: {
+            questionSetId,
+            isActive: true,
+            questionNumber: { gt: deletedNumber },
+          },
+          select: { id: true, questionNumber: true },
+          orderBy: { questionNumber: 'asc' },
+        });
+
+        for (const q of toRenumber) {
+          await tx.question.update({
+            where: { id: q.id },
+            data: { questionNumber: q.questionNumber + 1000000 },
+          });
+        }
+
+        for (const q of toRenumber) {
+          await tx.question.update({
+            where: { id: q.id },
+            data: { questionNumber: q.questionNumber - 1 },
+          });
+        }
+      }
+
+      return { notFound: false as const, archived: isReferenced };
+    });
+
+    if (result.notFound) {
+      return NextResponse.json({ error: 'Question not found' }, { status: 404 });
+    }
+
+    return NextResponse.json({
+      success: true,
+      archived: result.archived,
+      message: 'Question deleted successfully.',
+    });
+  } catch (error) {
+    console.error('Error deleting question:', error);
+    return NextResponse.json({ error: 'Failed to delete question' }, { status: 500 });
   }
 }

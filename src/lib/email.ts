@@ -1,4 +1,4 @@
-import { BrevoClient } from '@getbrevo/brevo';
+import { Resend } from 'resend';
 
 interface SendStudentCredentialsParams {
   name: string;
@@ -16,15 +16,14 @@ export async function sendStudentCredentialsEmail({
   loginUrl,
 }: SendStudentCredentialsParams): Promise<{ success: boolean; error?: string }> {
   try {
-    const apiKey = process.env.BREVO_API_KEY;
-    const senderEmail = process.env.BREVO_SENDER_EMAIL;
-    const senderName = process.env.BREVO_SENDER_NAME || 'Skillsoft Overseas Education';
+    const apiKey = process.env.RESEND_API_KEY;
+    const fromEmail = process.env.RESEND_FROM_EMAIL || 'Skillsoft Overseas Education <onboarding@resend.dev>';
 
-    if (!apiKey || !senderEmail) {
-      return { success: false, error: 'Email service is not configured' };
+    if (!apiKey) {
+      return { success: false, error: 'Email service is not configured (RESEND_API_KEY missing)' };
     }
 
-    const client = new BrevoClient({ apiKey });
+    const resend = new Resend(apiKey);
 
     const htmlContent = `
       <!DOCTYPE html>
@@ -159,12 +158,17 @@ export async function sendStudentCredentialsEmail({
       </html>
     `;
 
-    await client.transactionalEmails.sendTransacEmail({
+    const { data, error } = await resend.emails.send({
+      from: fromEmail,
+      to: [email],
       subject: 'Welcome to Skillsoft Overseas Education — Your Login Credentials',
-      sender: { name: senderName, email: senderEmail },
-      to: [{ email: email, name: name }],
-      htmlContent: htmlContent,
+      html: htmlContent,
     });
+
+    if (error) {
+      console.error('[Resend Email Error]', error);
+      return { success: false, error: error.message };
+    }
 
     return { success: true };
   } catch (error: any) {

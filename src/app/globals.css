@@ -27,3 +27,14 @@
 .animate-recording {
   animation: pulse-red 1.5s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }
+
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background-color: rgba(2, 6, 23, 0.72);
+  backdrop-filter: blur(4px);
+}

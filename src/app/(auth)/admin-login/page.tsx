@@ -12,6 +12,8 @@ import {
   CheckCircle2,
   Video,
   ClipboardCheck,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 
 export default function AdminLoginPage() {
@@ -19,6 +21,7 @@ export default function AdminLoginPage() {
 
   const [studentId, setStudentId] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -262,9 +265,13 @@ export default function AdminLoginPage() {
 
                       <input
                         id="admin-id"
+                        name="adminId"
                         type="text"
                         required
                         autoComplete="username"
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        spellCheck={false}
                         value={studentId}
                         onChange={(e) => setStudentId(e.target.value)}
                         placeholder="Enter your admin ID"
@@ -290,16 +297,35 @@ export default function AdminLoginPage() {
 
                       <input
                         id="admin-password"
-                        type="password"
+                        name="password"
+                        type={showPassword ? 'text' : 'password'}
                         required
                         autoComplete="current-password"
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         placeholder="Enter your password"
-                        className="w-full h-12 pl-11 pr-4 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 placeholder-slate-400 text-sm outline-none transition-all focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/10"
+                        className="w-full h-12 pl-11 pr-12 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 placeholder-slate-400 text-sm outline-none transition-all focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/10"
                       />
 
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((prev) => !prev)}
+                        aria-pressed={showPassword}
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                        aria-describedby="admin-password-toggle-warning"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 w-9 h-9 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 transition-colors"
+                      >
+                        {showPassword ? (
+                          <EyeOff className="w-4 h-4" aria-hidden="true" />
+                        ) : (
+                          <Eye className="w-4 h-4" aria-hidden="true" />
+                        )}
+                      </button>
+
                     </div>
+                    <span id="admin-password-toggle-warning" className="sr-only">
+                      Warning: showing your password will display it on the screen.
+                    </span>
                   </div>
 
                   {/* Login button */}
