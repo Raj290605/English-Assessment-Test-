@@ -1,9 +1,10 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { ShieldCheck, Plus, KeyRound, Trash2 } from 'lucide-react';
+import { ShieldCheck, Plus, KeyRound, Trash2, BookOpen, Edit2 } from 'lucide-react';
 import { AdminSidebar } from '@/components/admin/AdminSidebar';
 import ChangePasswordModal from '@/components/admin/ChangePasswordModal';
+import ChangeQuestionSetModal, { QuestionSetOption } from '@/components/admin/ChangeQuestionSetModal';
 import CreateAdminModal from '@/components/admin/CreateAdminModal';
 
 interface Account {
@@ -13,6 +14,8 @@ interface Account {
   role: 'STUDENT' | 'ADMIN';
   createdAt: string;
   hasEncryptedPassword?: boolean;
+  questionSetId?: string | null;
+  questionSetName?: string | null;
 }
 
 export default function AdminAccountsPage() {
@@ -35,6 +38,9 @@ export default function AdminAccountsPage() {
   const [isChangePasswordModalOpen, setIsChangePasswordModalOpen] = useState(false);
   const [selectedAccount, setSelectedAccount] = useState<Account | null>(null);
   const [isCreateAdminModalOpen, setIsCreateAdminModalOpen] = useState(false);
+  const [questionSets, setQuestionSets] = useState<QuestionSetOption[]>([]);
+  const [questionSetModalAccount, setQuestionSetModalAccount] = useState<Account | null>(null);
+  const [questionSetSuccess, setQuestionSetSuccess] = useState<string | null>(null);
 
   useEffect(() => {
     fetchAccounts();
@@ -44,11 +50,19 @@ export default function AdminAccountsPage() {
     setIsLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/admin/accounts');
-      if (!res.ok) throw new Error('Failed to fetch accounts');
-      const data = await res.json();
+      const [accountsRes, setsRes] = await Promise.all([
+        fetch('/api/admin/accounts'),
+        fetch('/api/admin/question-sets'),
+      ]);
+      if (!accountsRes.ok) throw new Error('Failed to fetch accounts');
+      const data = await accountsRes.json();
       setStudents(data.students || []);
       setAdmins(data.admins || []);
+
+      if (setsRes.ok) {
+        const setsData = await setsRes.json();
+        setQuestionSets(setsData.questionSets || []);
+      }
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -139,13 +153,16 @@ export default function AdminAccountsPage() {
           <table className="w-full text-left border-collapse min-w-[800px]">
             <thead>
               <tr className="border-b border-white/10 bg-white/5">
-                <th className="py-4 px-6 text-xs font-semibold text-slate-300 uppercase tracking-wider w-[20%]">
+                <th className="py-4 px-6 text-xs font-semibold text-slate-300 uppercase tracking-wider w-[16%]">
                   {type === 'STUDENT' ? 'Student ID' : 'Admin ID'}
                 </th>
-                <th className="py-4 px-6 text-xs font-semibold text-slate-300 uppercase tracking-wider w-[25%]">Name</th>
-                <th className="py-4 px-6 text-xs font-semibold text-slate-300 uppercase tracking-wider w-[30%]">Password</th>
+                <th className="py-4 px-6 text-xs font-semibold text-slate-300 uppercase tracking-wider w-[20%]">Name</th>
+                {type === 'STUDENT' && (
+                  <th className="py-4 px-6 text-xs font-semibold text-slate-300 uppercase tracking-wider w-[20%]">Question Set</th>
+                )}
+                <th className="py-4 px-6 text-xs font-semibold text-slate-300 uppercase tracking-wider w-[22%]">Password</th>
                 <th className="py-4 px-6 text-xs font-semibold text-slate-300 uppercase tracking-wider w-[10%]">Status</th>
-                <th className="py-4 px-6 text-xs font-semibold text-slate-300 uppercase tracking-wider w-[15%] text-right">Actions</th>
+                <th className="py-4 px-6 text-xs font-semibold text-slate-300 uppercase tracking-wider w-[12%] text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/5">
@@ -178,6 +195,35 @@ export default function AdminAccountsPage() {
                         )}
                       </div>
                     </td>
+                    {type === 'STUDENT' && (
+                      <td className="py-4 px-6 text-sm">
+                        <div className="flex items-center gap-2">
+                          {account.questionSetName ? (
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-blue-500/10 text-blue-300 border border-blue-500/20 whitespace-nowrap">
+                              <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                              {account.questionSetName}
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-amber-500/10 text-amber-300 border border-amber-500/20 whitespace-nowrap">
+                              Unassigned
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setQuestionSetSuccess(null);
+                              setQuestionSetModalAccount(account);
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium text-slate-400 hover:text-white hover:bg-white/10 transition-colors"
+                            title="Change Question Set"
+                            aria-label={`Change question set for ${account.name}`}
+                          >
+                            <Edit2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            Change
+                          </button>
+                        </div>
+                      </td>
+                    )}
                     <td className="py-4 px-6 text-sm">
                       {account.hasEncryptedPassword ? (
                         <div className="flex items-center gap-4">
@@ -307,6 +353,12 @@ export default function AdminAccountsPage() {
             </div>
           )}
 
+          {questionSetSuccess && (
+            <div role="status" className="bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 p-4 rounded-xl text-sm">
+              {questionSetSuccess}
+            </div>
+          )}
+
           {isLoading ? (
             <div className="flex justify-center items-center py-20">
               <div className="w-8 h-8 border-4 border-[#1E3A8A]/30 border-t-[#1E3A8A] rounded-full animate-spin" />
@@ -337,6 +389,23 @@ export default function AdminAccountsPage() {
           onSuccess={handleAdminCreated}
         />
       )}
+
+      <ChangeQuestionSetModal
+        isOpen={Boolean(questionSetModalAccount)}
+        onClose={() => setQuestionSetModalAccount(null)}
+        account={questionSetModalAccount}
+        questionSets={questionSets}
+        onSuccess={(updatedSetName) => {
+          const studentName = questionSetModalAccount?.name;
+          setQuestionSetModalAccount(null);
+          setQuestionSetSuccess(
+            studentName
+              ? `Updated question set for ${studentName} to ${updatedSetName}.`
+              : `Updated question set to ${updatedSetName}.`
+          );
+          fetchAccounts();
+        }}
+      />
 
       {/* ── Delete Admin Confirmation Modal ─────────────────────────────── */}
       {adminToDelete && (

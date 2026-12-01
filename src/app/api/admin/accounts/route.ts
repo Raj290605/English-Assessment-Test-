@@ -3,7 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { getSession } from '@/lib/services/authService';
 import bcrypt from 'bcryptjs';
 import { encryptPassword } from '@/lib/services/cryptoService';
-import { Role } from '@prisma/client';
+import { AssessmentStatus, Role } from '@prisma/client';
 
 export async function GET() {
   try {
@@ -21,6 +21,13 @@ export async function GET() {
         createdAt: true,
         updatedAt: true,
         encryptedPassword: true,
+        questionSetId: true,
+        questionSet: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
       },
       orderBy: { createdAt: 'desc' },
     });
@@ -35,6 +42,8 @@ export async function GET() {
       createdAt: u.createdAt,
       updatedAt: u.updatedAt,
       hasEncryptedPassword: u.encryptedPassword !== null,
+      questionSetId: u.questionSetId,
+      questionSetName: u.questionSet?.name ?? null,
     }));
 
     const students = mappedUsers.filter((u: any) => u.role === 'STUDENT');
@@ -115,9 +124,9 @@ export async function PUT(request: Request) {
 
     const updatedUser = await prisma.user.update({
       where: { id },
-      data: { 
+      data: {
         passwordHash,
-        encryptedPassword: encryptedPwd 
+        encryptedPassword: encryptedPwd
       },
       select: {
         id: true,
@@ -131,5 +140,113 @@ export async function PUT(request: Request) {
   } catch (error) {
     console.error('Error updating password:', error);
     return NextResponse.json({ error: 'Failed to update password' }, { status: 500 });
+  }
+}
+
+export async function PATCH(request: Request) {
+  try {
+    const session = await getSession();
+    if (!session || session.role !== Role.ADMIN) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    const body = await request.json();
+    const studentId = typeof body?.id === 'string' ? body.id.trim() : '';
+    const questionSetId =
+      typeof body?.questionSetId === 'string' ? body.questionSetId.trim() : '';
+
+    if (!studentId || !questionSetId) {
+      return NextResponse.json(
+        { error: 'Student ID and Question Set ID are required' },
+        { status: 400 }
+      );
+    }
+
+    const [student, targetSet] = await Promise.all([
+      prisma.user.findUnique({
+        where: { id: studentId },
+        select: { id: true, role: true },
+      }),
+      prisma.questionSet.findFirst({
+        where: { id: questionSetId, isActive: true },
+        select: { id: true, name: true },
+      }),
+    ]);
+
+    if (!student) {
+      return NextResponse.json({ error: 'Student account not found' }, { status: 404 });
+    }
+
+    if (student.role !== Role.STUDENT) {
+      return NextResponse.json(
+        { error: 'Question sets can only be assigned to student accounts' },
+        { status: 400 }
+      );
+    }
+
+    if (!targetSet) {
+      return NextResponse.json({ error: 'Selected Question Set not found' }, { status: 404 });
+    }
+
+    const refreshedCount = await prisma.$transaction(
+      async (tx) => {
+        await tx.user.update({
+          where: { id: studentId },
+          data: { questionSetId: targetSet.id },
+        });
+
+        const unstartedAssessments = await tx.assessment.findMany({
+          where: {
+            studentId,
+            status: AssessmentStatus.NOT_STARTED,
+            responses: { none: {} },
+          },
+          select: { id: true },
+        });
+
+        if (unstartedAssessments.length === 0) {
+          return 0;
+        }
+
+        const activeQuestions = await tx.question.findMany({
+          where: {
+            questionSetId: targetSet.id,
+            isActive: true,
+          },
+          orderBy: { questionNumber: 'asc' },
+          select: { id: true },
+        });
+
+        for (const assessment of unstartedAssessments) {
+          await tx.assessmentQuestion.deleteMany({
+            where: { assessmentId: assessment.id },
+          });
+
+          if (activeQuestions.length > 0) {
+            await tx.assessmentQuestion.createMany({
+              data: activeQuestions.map((q, index) => ({
+                assessmentId: assessment.id,
+                questionId: q.id,
+                questionNumber: index + 1,
+              })),
+            });
+          }
+        }
+
+        return unstartedAssessments.length;
+      },
+      { maxWait: 5000, timeout: 15000 }
+    );
+
+    return NextResponse.json({
+      success: true,
+      questionSetId: targetSet.id,
+      questionSetName: targetSet.name,
+      refreshedCount,
+      message: `Question set updated to ${targetSet.name}.`,
+    });
+  } catch (error) {
+    console.error('Error updating student question set:', error);
+    return NextResponse.json({ error: 'Failed to update question set' }, { status: 500 });
   }
 }
